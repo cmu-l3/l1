@@ -234,7 +234,10 @@ def select_reward_fn(data_source):
     if data_source == 'lighteval/MATH':
         from verl.utils.reward_score import math
         return math.compute_score
-    elif data_source == 'gpqa' or data_source == 'lsat' or data_source == 'mmlu':
+    elif data_source == 'lsat':
+        from math_reward import lsat_reward_fn
+        return lsat_reward_fn
+    elif data_source in ('gpqa', 'mmlu'):
         from math_reward import gpqa_reward_fn
         return gpqa_reward_fn
     else:
