@@ -19,6 +19,7 @@ import ray
 import numpy as np
 import hydra
 import os
+import warnings
 from tabulate import tabulate
 
 os.environ['NCCL_DEBUG'] = 'WARN'
@@ -48,6 +49,15 @@ def main(config):
     if os.path.exists(config.data.output_path):
         print(f"Output file {config.data.output_path} already exists. Skipping generation and proceeding to evaluation.")
         dataset = pd.read_parquet(config.data.output_path)
+        # The released L1-Exact lsat.parquet files are tagged as GPQA.
+        # Restrict the correction to the LSAT paths used by the eval scripts.
+        if (
+            os.path.basename(config.data.path) == "lsat.parquet"
+            and os.path.basename(config.data.output_path) == "lsat.parquet"
+            and dataset["data_source"].eq("gpqa").all()
+        ):
+            warnings.warn("Scoring the cached lsat.parquet tagged as GPQA with the LSAT grader.")
+            dataset = dataset.assign(data_source="lsat")
     else:
         local_path = copy_local_path_from_hdfs(config.model.path)
         from verl.utils import hf_tokenizer
@@ -234,7 +244,10 @@ def select_reward_fn(data_source):
     if data_source == 'lighteval/MATH':
         from verl.utils.reward_score import math
         return math.compute_score
-    elif data_source == 'gpqa' or data_source == 'lsat' or data_source == 'mmlu':
+    elif data_source == 'lsat':
+        from math_reward import lsat_reward_fn
+        return lsat_reward_fn
+    elif data_source in ('gpqa', 'mmlu'):
         from math_reward import gpqa_reward_fn
         return gpqa_reward_fn
     else:
