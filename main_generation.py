@@ -31,6 +31,7 @@ import pandas as pd
 from transformers import AutoTokenizer
 
 from verl import DataProto
+from verl.protocol import pad_dataproto_to_divisor, unpad_dataproto
 from verl.utils.fs import copy_local_path_from_hdfs
 from verl.workers.fsdp_workers import ActorRolloutRefWorker
 from verl.utils.hdfs_io import makedirs
@@ -71,10 +72,9 @@ def main(config):
         wg.init_model()
 
         total_samples = len(dataset)
-        # real_batch_size = data.batch['input_ids'].shape[0]
         config_batch_size = config.data.batch_size
         dp_size = wg.world_size // config.rollout.tensor_model_parallel_size
-        num_batch = (total_samples // config_batch_size) + 1
+        num_batch = (total_samples + config_batch_size - 1) // config_batch_size
         output_lst = []  # We'll reshape at the end
 
         for batch_idx in range(num_batch):
@@ -102,26 +102,15 @@ def main(config):
             batch_dict = {'input_ids': input_ids, 'attention_mask': attention_mask, 'position_ids': position_ids}
 
             data = DataProto.from_dict(batch_dict)
-            real_batch_size = data.batch['input_ids'].shape[0]
-            
-            if real_batch_size % dp_size != 0:
-                dummy_data_size = dp_size - real_batch_size % dp_size
-                dummy_data = data[:dummy_data_size]
-                data = DataProto.concat([data, dummy_data])
-                print(
-                    f'dp_size {dp_size} is not divisible by real_batch_size {real_batch_size}, add {dummy_data_size} dummy data'
-                )
-
-            batch_size = data.batch['input_ids'].shape[0]
-            assert batch_size % dp_size == 0, f'batch_size {batch_size} is not divisible by dp_size {dp_size}'
+            # A final batch can have fewer real rows than the required padding.
+            data, pad_size = pad_dataproto_to_divisor(data, dp_size)
 
             print(f'[{batch_idx+1}/{num_batch}] Start to generate.')
             
             # Generate all samples at once
             print(len(data.batch['input_ids']))
             output = wg.generate_sequences(data)
-            # Remove dummy data
-            output = output[:real_batch_size]
+            output = unpad_dataproto(output, pad_size)
             output_text = tokenizer.batch_decode(output.batch['input_ids'][:, -config.rollout.response_length:],
                                                skip_special_tokens=False)
 
